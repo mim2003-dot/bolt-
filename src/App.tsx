@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '@supabase/supabase-js';
+import * as XLSX from 'xlsx';
 import { readImageAsDataUrl } from './headerImage';
 import './styles.css';
 
@@ -684,21 +685,18 @@ export default function App() {
 
   function downloadReportCsv() {
     const rows = filteredReport;
-    const sep = ';';
-    const header = ['Квартира', 'Гость', 'Заезд', 'Выезд', 'Ночей', 'Источник', 'Примечание'].join(sep);
-    const csvRows = rows.map((r) => [r.room, r.guest, r.start, r.end, String(r.nights), r.source, r.note].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(sep));
-    const csv = '\ufeff' + [header, ...csvRows].join('\r\n');
+    const header = ['Квартира', 'Гость', 'Заезд', 'Выезд', 'Ночей', 'Источник', 'Примечание'];
+    const data = rows.map((r) => [r.room, r.guest, r.start, r.end, r.nights, r.source, r.note]);
     try {
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `report-${formatDate(new Date())}.csv`;
-      link.click();
-      URL.revokeObjectURL(url);
-      setMessage('Отчёт сохранён в CSV.');
+      const worksheet = XLSX.utils.aoa_to_sheet([header, ...data]);
+      worksheet['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 12 }, { wch: 40 }];
+      worksheet['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { c: 0, r: 0 }, e: { c: header.length - 1, r: data.length } }) };
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Отчёт');
+      XLSX.writeFile(workbook, `report-${formatDate(new Date())}.xlsx`);
+      setMessage('Отчёт сохранён в Excel с фильтрами по столбцам.');
     } catch {
-      setMessage('Не удалось создать CSV.');
+      setMessage('Не удалось создать файл отчёта.');
     }
   }
 
@@ -1240,7 +1238,7 @@ export default function App() {
                     <option value="ручная">Ручные</option>
                     <option value="iCal">iCal</option>
                   </select>
-                  <button onClick={downloadReportCsv} className="save-button report-csv-btn"><Download size={16} color="#fff" /><span className="save-button-text">Скачать CSV</span></button>
+                  <button onClick={downloadReportCsv} className="save-button report-csv-btn"><Download size={16} color="#fff" /><span className="save-button-text">Скачать Excel</span></button>
                 </div>
 
                 <div className="report-stats">
