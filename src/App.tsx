@@ -70,7 +70,6 @@ function roomToRow(room: Room): RoomRow {
 
 const ICAL_COLOR = '#1b86b5';
 type ModalMode = 'booking' | 'room' | 'details' | 'report' | null;
-const REPORT_COLORS = ['#1b86b5', '#5c9f4b', '#d28b2d', '#d8665b', '#8661a8', '#2d8f8f', '#c46b9e', '#6b8fc4'];
 type ThemeId = 'theme-classic' | 'theme-illustrated' | 'theme-winter';
 
 type BookingForm = {
@@ -241,6 +240,7 @@ export default function App() {
   const [winterHeader, setWinterHeader] = useState<string | null>(null);
   const [reportMonth, setReportMonth] = useState<string>('all');
   const [reportRoom, setReportRoom] = useState<string>('all');
+  const [reportSource, setReportSource] = useState<string>('all');
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const pendingOpsRef = useRef<PendingOp[]>([]);
 
@@ -747,43 +747,70 @@ export default function App() {
     setViewStart(new Date(viewStart.getFullYear(), viewStart.getMonth() + amount, 1));
   }
 
-  const filteredReport = useMemo(() => {
-    type ReportRow = { room: string; roomId: string; guest: string; start: string; end: string; nights: number; note: string; source: string; month: string };
-    const rows: ReportRow[] = [];
+  type ReportSegment = { room: string; roomId: string; guest: string; start: string; end: string; nights: number; note: string; source: string; month: string };
+
+  const reportSegments = useMemo(() => {
+    const segments: ReportSegment[] = [];
     for (const room of data.rooms) {
       if (reportRoom !== 'all' && room.id !== reportRoom) continue;
+      const addSegments = (start: string, end: string, guest: string, note: string, source: string) => {
+        if (end <= start) return;
+        const cursor = parseDate(start);
+        const endDate = parseDate(end);
+        while (cursor < endDate) {
+          const monthY = cursor.getFullYear();
+          const monthM = cursor.getMonth();
+          let nights = 0;
+          while (cursor < endDate && cursor.getFullYear() === monthY && cursor.getMonth() === monthM) {
+            nights += 1;
+            cursor.setDate(cursor.getDate() + 1);
+          }
+          segments.push({ room: room.name, roomId: room.id, guest, start, end, nights, note, source, month: `${monthY}-${String(monthM + 1).padStart(2, '0')}` });
+        }
+      };
       for (const b of data.bookings.filter((b) => b.roomId === room.id)) {
-        const month = b.start.slice(0, 7);
-        if (reportMonth !== 'all' && month !== reportMonth) continue;
-        rows.push({ room: room.name, roomId: room.id, guest: b.guest || '—', start: b.start, end: b.end, nights: Math.max(daysBetween(b.start, b.end) - 1, 0), note: b.note || '', source: 'ручная', month });
+        addSegments(b.start, b.end, b.guest || '—', b.note || '', 'ручная');
       }
       for (const ib of icalBookings.filter((ib) => ib.room_id === room.id)) {
-        const month = ib.start_date.slice(0, 7);
-        if (reportMonth !== 'all' && month !== reportMonth) continue;
-        rows.push({ room: room.name, roomId: room.id, guest: ib.local_summary || ib.summary || '—', start: ib.start_date, end: ib.end_date, nights: Math.max(daysBetween(ib.start_date, ib.end_date) - 1, 0), note: ib.note || '', source: 'iCal', month });
+        addSegments(ib.start_date, ib.end_date, ib.local_summary || ib.summary || '—', ib.note || '', 'iCal');
       }
     }
-    return rows.sort((a, b) => a.start.localeCompare(b.start));
-  }, [data, icalBookings, reportMonth, reportRoom]);
+    return segments;
+  }, [data, icalBookings, reportRoom]);
+
+  const filteredSegments = useMemo(
+    () => reportSegments.filter((s) => (reportMonth === 'all' || s.month === reportMonth) && (reportSource === 'all' || s.source === reportSource)),
+    [reportSegments, reportMonth, reportSource]
+  );
+
+  const filteredReport = useMemo(() => {
+    const map = new Map<string, ReportSegment>();
+    for (const s of filteredSegments) {
+      const key = `${s.roomId}|${s.start}|${s.end}|${s.source}`;
+      const existing = map.get(key);
+      if (existing) existing.nights += s.nights;
+      else map.set(key, { ...s });
+    }
+    return Array.from(map.values()).sort((a, b) => a.start.localeCompare(b.start));
+  }, [filteredSegments]);
 
   const reportMonths = useMemo(() => {
     const set = new Set<string>();
-    for (const b of data.bookings) set.add(b.start.slice(0, 7));
-    for (const ib of icalBookings) set.add(ib.start_date.slice(0, 7));
+    for (const s of reportSegments) set.add(s.month);
     return Array.from(set).sort();
-  }, [data.bookings, icalBookings]);
+  }, [reportSegments]);
 
   const reportByRoom = useMemo(() => {
     const map = new Map<string, number>();
     for (const r of filteredReport) map.set(r.roomId, (map.get(r.roomId) ?? 0) + r.nights);
-    return data.rooms.map((room) => ({ name: room.name, nights: map.get(room.id) ?? 0 }));
+    return data.rooms.map((room) => ({ name: room.name, color: room.color ?? '#ffffff', nights: map.get(room.id) ?? 0 }));
   }, [filteredReport, data.rooms]);
 
   const reportByMonth = useMemo(() => {
     const map = new Map<string, number>();
-    for (const r of filteredReport) map.set(r.month, (map.get(r.month) ?? 0) + r.nights);
+    for (const s of filteredSegments) map.set(s.month, (map.get(s.month) ?? 0) + s.nights);
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([m, n]) => ({ month: m, nights: n }));
-  }, [filteredReport]);
+  }, [filteredSegments]);
 
   const totalNights = filteredReport.reduce((s, r) => s + r.nights, 0);
   const maxRoomNights = Math.max(1, ...reportByRoom.map((r) => r.nights));
@@ -1207,6 +1234,12 @@ export default function App() {
                     <option value="all">Все квартиры</option>
                     {data.rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
                   </select>
+                  <label className="field-label">Источник</label>
+                  <select value={reportSource} onChange={(e) => setReportSource(e.target.value)} className="text-input report-select">
+                    <option value="all">Все источники</option>
+                    <option value="ручная">Ручные</option>
+                    <option value="iCal">iCal</option>
+                  </select>
                   <button onClick={downloadReportCsv} className="save-button report-csv-btn"><Download size={16} color="#fff" /><span className="save-button-text">Скачать CSV</span></button>
                 </div>
 
@@ -1233,7 +1266,7 @@ export default function App() {
                         <div key={r.name} className="report-bar-row">
                           <span className="report-bar-label">{r.name}</span>
                           <div className="report-bar-track">
-                            <div className="report-bar-fill" style={{ width: `${(r.nights / maxRoomNights) * 100}%`, backgroundColor: REPORT_COLORS[i % REPORT_COLORS.length] }} />
+                            <div className="report-bar-fill" style={{ width: `${(r.nights / maxRoomNights) * 100}%`, backgroundColor: r.color, boxShadow: 'inset 0 0 0 1px rgba(23,33,43,.15)' }} />
                             <span className="report-bar-value">{r.nights}</span>
                           </div>
                         </div>
@@ -1251,7 +1284,7 @@ export default function App() {
                         return (
                           <div key={r.month} className="report-month-col">
                             <div className="report-month-bar-wrap">
-                              <div className="report-month-bar" style={{ height: `${(r.nights / maxMonthNights) * 100}%`, backgroundColor: REPORT_COLORS[i % REPORT_COLORS.length] }} />
+                              <div className="report-month-bar" style={{ height: `${(r.nights / maxMonthNights) * 100}%`, backgroundColor: '#1b86b5' }} />
                             </div>
                             <span className="report-month-label">{MONTHS[Number(mo) - 1].slice(0, 3)}</span>
                             <span className="report-month-value">{r.nights}</span>
@@ -1280,7 +1313,7 @@ export default function App() {
                         <tr><td colSpan={7} className="report-empty">Нет данных для выбранных фильтров</td></tr>
                       ) : filteredReport.map((r, i) => (
                         <tr key={i} className={r.source === 'iCal' ? 'report-row-ical' : ''}>
-                          <td><span className="report-room-tag" style={{ backgroundColor: REPORT_COLORS[data.rooms.findIndex((rm) => rm.id === r.roomId) % REPORT_COLORS.length] }}>{r.room}</span></td>
+                          <td><span className="report-room-tag" style={{ backgroundColor: data.rooms.find((rm) => rm.id === r.roomId)?.color ?? '#e2e8ec', color: '#17212b', boxShadow: 'inset 0 0 0 1px rgba(23,33,43,.15)' }}>{r.room}</span></td>
                           <td>{r.guest}</td>
                           <td>{dateLabel(r.start)}</td>
                           <td>{dateLabel(r.end)}</td>
