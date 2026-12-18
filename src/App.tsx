@@ -866,7 +866,6 @@ export default function App() {
           <div className="intro-row">
             <div>
               <span className="page-title">Бронирования</span>
-              <span className="page-caption">Планируйте размещение гостей по дням без накладок</span>
             </div>
           </div>
 
