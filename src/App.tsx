@@ -823,8 +823,7 @@ export default function App() {
         <div className="brand-row">
           <div>
             <span className="brand">Apbook</span>
-            <span className="brand-subtitle">личный календарь квартир</span>
-          </div>
+            </div>
         </div>
         <div className="top-actions">
           <div className="theme-report-group">
