@@ -50,8 +50,8 @@ export async function buildReportWorkbook(
     rows: rows.map((r) => [
       r.room,
       r.guest,
-      new Date(`${r.start}T00:00:00`),
-      new Date(`${r.end}T00:00:00`),
+      new Date(`${r.start}T00:00:00Z`),
+      new Date(`${r.end}T00:00:00Z`),
       r.nights,
       r.source,
       r.note || '',
@@ -131,9 +131,11 @@ export async function buildReportWorkbook(
 
     // Nights of a booking row inside month [ms, me): MIN(end, me) - MAX(start, ms),
     // where ms lives in hidden column E and me (EDATE) in hidden column F.
+    const startDates = `INT(${dateCol('C')})`;
+    const endDates = `INT(${dateCol('D')})`;
     const nightsInMonthExpr = (ms: string, me: string) =>
-      `((${dateCol('D')}<=${me})*${dateCol('D')}+(${dateCol('D')}>${me})*${me}-(${dateCol('C')}>=${ms})*${dateCol('C')}-(${dateCol('C')}<${ms})*${ms})`;
-    const overlapExpr = (ms: string, me: string) => `(${dateCol('D')}>${ms})*(${dateCol('C')}<${me})`;
+      `((${endDates}<=${me})*${endDates}+(${endDates}>${me})*${me}-(${startDates}>=${ms})*${startDates}-(${startDates}<${ms})*${ms})`;
+    const overlapExpr = (ms: string, me: string) => `(${endDates}>${ms})*(${startDates}<${me})`;
 
     const monthRows: (string | { formula: string })[][] = monthList.map((month, i) => {
       const row = monthTableStart + 1 + i;
