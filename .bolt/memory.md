@@ -3,7 +3,8 @@
 ## Product intent & audience
 
 - Booking/calendar management app with a tabular calendar grid ("шахматка") and an analytics/reporting view.
-- Users create bookings manually; bookings also sync via iCal; bookings appear as colored diamonds in the calendar grid.
+- Bookings are created manually and also sync via iCal; bookings appear as colored diamonds in the calendar grid.
+- Excel report export includes: «Сводка», «Детализация» sheets, a native Excel stacked bar chart, and autofilter headers.
 - UI language is Russian.
 
 ## Brand personality & voice
@@ -20,12 +21,15 @@
 
 ## Decisions, constraints & rationale
 
-- Nights are counted per month by actual stay dates, not attributed entirely to the check-in month (a booking spanning Jan 28–Feb 3 contributes 4 nights to January, 2 to February). Applies to both manual and iCal bookings.
-- Report filters include a source filter ("Все источники", "Ручные", "iCal") affecting stats, charts, table, and export.
-- Report export switched from CSV to Excel (.xlsx), button labeled «Скачать Excel»: per-column autofilter dropdowns in the header row (CSV cannot store filters), preset readable column widths (квартира, гость, заезд, выезд, ночей, источник, примечание). Export includes only rows visible on screen per active month/apartment/source filters.
-- Earlier fix: diamond overflow over the report modal was resolved via layer isolation; build verified.
+- Nights are counted per month by actual stay dates, not attributed entirely to check-in month (Jan 28–Feb 3 booking → 4 nights January, 2 February). Applies to manual and iCal bookings; implemented both in UI stats and Excel export.
+- Report filters: month, apartment, and source («Все источники», «Ручные», «iCal») affecting stats, charts, table, and export.
+- Excel export (.xlsx, button «Скачать Excel») instead of CSV: per-column autofilter dropdowns, preset readable column widths (квартира, гость, заезд, выезд, ночей, источник, примечание). Export includes only rows visible per active filters.
+- «Сводка» sheet: no single aggregate column — month-by-month breakdown table with «Итого» row and header autofilters; live formulas referencing «Детализация», month-split night counting preserved; «Итого» recalculates over visible (filtered) months only.
+- Export embeds a native Excel stacked bar chart (months on X axis, one series per apartment, height = nights) built on a hidden calculation matrix with live formulas so it updates on recalc. Limitation: the xlsx library can't create charts, so the chart is appended via direct Excel-standard means — user should verify it renders in their Excel.
+- Known past bug patterns: async chart insertion not awaited; matrix formula referencing wrong header row — both fixed and verified on a test file.
 
 ## Open questions & assumptions
 
-- Assumption: report colors must match apartment colors as originally created — confirm behavior if user later edits an apartment's color.
-- Open: whether manually-entered bookings should be visually distinct (green) only briefly or permanently.
+- Assumption: report colors match apartment colors as originally created — confirm behavior if user edits an apartment's color later.
+- Open: whether manually-entered bookings stay visually distinct (green) permanently or only briefly.
+- Open: confirm the appended native Excel chart renders correctly in the user's Excel version.

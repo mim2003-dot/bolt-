@@ -180,7 +180,7 @@ export async function buildReportWorkbook(
         const ms = `$E${row}`;
         const me = `$F${row}`;
         summary.getCell(`${colLetter}${row}`).value = {
-          formula: `SUMPRODUCT((${roomCol('A')}=${colLetter}$1)*${overlapExpr(ms, me)}*${nightsInMonthExpr(ms, me)})`,
+          formula: `SUMPRODUCT((${roomCol('A')}=${colLetter}${monthTableStart})*${overlapExpr(ms, me)}*${nightsInMonthExpr(ms, me)})`,
         };
       });
     });
@@ -213,7 +213,7 @@ export async function buildReportWorkbook(
   const buffer = await workbook.xlsx.writeBuffer();
   if (hasMonths) {
     const zip = await JSZip.loadAsync(buffer as ArrayBuffer);
-    injectChart(zip, {
+    await injectChart(zip, {
       monthTableStart,
       monthCount: monthList.length,
       roomNames,
