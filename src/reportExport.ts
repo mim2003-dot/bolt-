@@ -30,6 +30,7 @@ export async function buildReportWorkbook(
   months: string[]
 ): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook();
+  workbook.calcProperties.fullCalcOnLoad = true;
 
   const detail = workbook.addWorksheet(DETAIL_SHEET);
   detail.addTable({
@@ -60,6 +61,7 @@ export async function buildReportWorkbook(
   detail.getColumn(3).numFmt = 'yyyy-mm-dd';
   detail.getColumn(4).numFmt = 'yyyy-mm-dd';
   detail.getColumn(5).alignment = { horizontal: 'right' };
+  detail.getColumn(5).numFmt = '0';
   detail.getRow(1).font = { bold: true };
   const detailLens = [
     { len: rows.reduce((m, r) => Math.max(m, r.room.length), 0), header: HEADERS[0].length },
@@ -144,7 +146,7 @@ export async function buildReportWorkbook(
       return [
         monthLabel(month),
         { formula: `SUMPRODUCT(${overlapExpr(ms, me)})` },
-        { formula: `SUMPRODUCT(${overlapExpr(ms, me)}*${nightsInMonthExpr(ms, me)})` },
+        { formula: `ROUND(SUMPRODUCT(${overlapExpr(ms, me)}*${nightsInMonthExpr(ms, me)}),0)` },
       ];
     });
     summary.addTable({
@@ -178,6 +180,7 @@ export async function buildReportWorkbook(
   summary.getRow(monthTableStart).font = { bold: true };
   summary.getColumn(2).alignment = { horizontal: 'right' };
   summary.getColumn(3).alignment = { horizontal: 'right' };
+  summary.getColumn(3).numFmt = '0';
   const summaryWidths = [
     Math.max('Квартира'.length, 'Источник'.length, 'Месяц'.length, 14) + 4,
     'Кол-во бронирований'.length + 4,
