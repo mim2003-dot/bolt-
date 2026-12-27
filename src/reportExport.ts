@@ -19,41 +19,25 @@ const MONTH_RE = /^\d{4}-\d{2}$/;
 
 const MONTH_NAMES = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
-function monthLabel(month: string): string {
-  const [, m] = month.split('-');
-  const idx = Number(m) - 1;
-  return `${MONTH_NAMES[idx] ?? m} ${month.slice(0, 4)}`;
-}
+const HEADERS = ['Квартира', 'Гость', 'Заезд', 'Выезд', 'Ночей', 'Источник', 'Примечание'];
 
-function colLetter(index: number): string {
-  let n = index;
-  let letter = '';
-  while (n >= 0) {
-    letter = String.fromCharCode((n % 26) + 65) + letter;
-    n = Math.floor(n / 26) - 1;
-  }
-  return letter;
+function monthLabel(month: string): string {
+  const m = Number(month.slice(5, 7));
+  return `${MONTH_NAMES[m - 1] ?? month.slice(5, 7)} ${month.slice(0, 4)}`;
 }
 
 function escapeXml(value: string): string {
   return value.replace(/[<>&'"]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[ch] as string));
 }
 
-type ColumnWidth = { len: number; header: number };
-
-function fitWidth({ len, header }: ColumnWidth): number {
-  return Math.min(Math.max(len, header, 6) + 4, 60);
-}
-
 export async function buildReportWorkbook(
   rows: ReportRow[],
   rooms: RoomInfo[],
   months: string[]
-): Promise<Buffer> {
+): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook();
 
   const detail = workbook.addWorksheet(DETAIL_SHEET);
-  const headers = ['Квартира', 'Гость', 'Заезд', 'Выезд', 'Ночей', 'Источник', 'Примечание'];
   detail.addTable({
     name: 'BookingsTable',
     ref: 'A1',
@@ -61,13 +45,13 @@ export async function buildReportWorkbook(
     totalsRow: true,
     style: { theme: 'TableStyleMedium2', showRowStripes: true },
     columns: [
-      { name: headers[0], filterButton: true, totalsRowLabel: 'Итого:', totalsRowFunction: 'none' },
-      { name: headers[1], filterButton: true, totalsRowFunction: 'none' },
-      { name: headers[2], filterButton: true, totalsRowFunction: 'none' },
-      { name: headers[3], filterButton: true, totalsRowFunction: 'none' },
-      { name: headers[4], filterButton: true, totalsRowFunction: 'sum' },
-      { name: headers[5], filterButton: true, totalsRowFunction: 'none' },
-      { name: headers[6], filterButton: true, totalsRowFunction: 'none' },
+      { name: HEADERS[0], filterButton: true, totalsRowLabel: 'Итого:', totalsRowFunction: 'none' },
+      { name: HEADERS[1], filterButton: true, totalsRowFunction: 'none' },
+      { name: HEADERS[2], filterButton: true, totalsRowFunction: 'none' },
+      { name: HEADERS[3], filterButton: true, totalsRowFunction: 'none' },
+      { name: HEADERS[4], filterButton: true, totalsRowFunction: 'sum' },
+      { name: HEADERS[5], filterButton: true, totalsRowFunction: 'none' },
+      { name: HEADERS[6], filterButton: true, totalsRowFunction: 'none' },
     ],
     rows: rows.map((r) => [
       r.room,
@@ -83,17 +67,18 @@ export async function buildReportWorkbook(
   detail.getColumn(4).numFmt = 'yyyy-mm-dd';
   detail.getColumn(5).alignment = { horizontal: 'right' };
   detail.getRow(1).font = { bold: true };
-  const detailLens: ColumnWidth[] = [
-    { len: rows.reduce((m, r) => Math.max(m, r.room.length), 0), header: headers[0].length },
-    { len: rows.reduce((m, r) => Math.max(m, r.guest.length), 0), header: headers[1].length },
-    { len: 10, header: headers[2].length },
-    { len: 10, header: headers[3].length },
-    { len: rows.reduce((m, r) => Math.max(m, String(r.nights).length), 0), header: headers[4].length },
-    { len: rows.reduce((m, r) => Math.max(m, r.source.length), 0), header: headers[5].length },
-    { len: rows.reduce((m, r) => Math.max(m, (r.note || '').length), 0), header: headers[6].length },
+  const detailLens = [
+    { len: rows.reduce((m, r) => Math.max(m, r.room.length), 0), header: HEADERS[0].length },
+    { len: rows.reduce((m, r) => Math.max(m, r.guest.length), 0), header: HEADERS[1].length },
+    { len: 10, header: HEADERS[2].length },
+    { len: 10, header: HEADERS[3].length },
+    { len: rows.reduce((m, r) => Math.max(m, String(r.nights).length), 0), header: HEADERS[4].length },
+    { len: rows.reduce((m, r) => Math.max(m, r.source.length), 0), header: HEADERS[5].length },
+    { len: rows.reduce((m, r) => Math.max(m, (r.note || '').length), 0), header: HEADERS[6].length },
   ];
   detail.columns.forEach((col, i) => {
-    if (detailLens[i]) col.width = fitWidth(detailLens[i]);
+    const lens = detailLens[i];
+    if (lens) col.width = Math.min(Math.max(lens.len, lens.header, 6) + 4, 60);
   });
 
   const summary = workbook.addWorksheet(SUMMARY_SHEET);
@@ -102,14 +87,6 @@ export async function buildReportWorkbook(
   const monthList = [...months].filter((m) => MONTH_RE.test(m)).sort();
 
   const roomTableStart = 1;
-  const roomRows: (string | { formula: string })[][] = roomNames.map((name, i) => {
-    const labelCell = `A${roomTableStart + 1 + i}`;
-    return [
-      name,
-      { formula: `COUNTIFS('Детализация'!$A:$A,${labelCell})` },
-      { formula: `SUMIFS('Детализация'!$E:$E,'Детализация'!$A:$A,${labelCell})` },
-    ];
-  });
   summary.addTable({
     name: 'RoomsSummaryTable',
     ref: `A${roomTableStart}`,
@@ -121,18 +98,17 @@ export async function buildReportWorkbook(
       { name: 'Кол-во бронирований', filterButton: true, totalsRowFunction: 'sum' },
       { name: 'Всего ночей', filterButton: true, totalsRowFunction: 'sum' },
     ],
-    rows: roomRows,
+    rows: roomNames.map((name, i) => {
+      const labelCell = `A${roomTableStart + 1 + i}`;
+      return [
+        name,
+        { formula: `COUNTIF('Детализация'!$A:$A,${labelCell})` },
+        { formula: `SUMIF('Детализация'!$A:$A,${labelCell},'Детализация'!$E:$E)` },
+      ];
+    }),
   });
 
   const sourceTableStart = roomTableStart + roomNames.length + 4;
-  const sourceRows: (string | { formula: string })[][] = sources.map((source, i) => {
-    const labelCell = `A${sourceTableStart + 1 + i}`;
-    return [
-      source,
-      { formula: `COUNTIFS('Детализация'!$F:$F,${labelCell})` },
-      { formula: `SUMIFS('Детализация'!$E:$E,'Детализация'!$F:$F,${labelCell})` },
-    ];
-  });
   summary.addTable({
     name: 'SourcesSummaryTable',
     ref: `A${sourceTableStart}`,
@@ -144,31 +120,81 @@ export async function buildReportWorkbook(
       { name: 'Кол-во бронирований', filterButton: true, totalsRowFunction: 'sum' },
       { name: 'Всего ночей', filterButton: true, totalsRowFunction: 'sum' },
     ],
-    rows: sourceRows,
+    rows: sources.map((source, i) => {
+      const labelCell = `A${sourceTableStart + 1 + i}`;
+      return [
+        source,
+        { formula: `COUNTIF('Детализация'!$F:$F,${labelCell})` },
+        { formula: `SUMIF('Детализация'!$F:$F,${labelCell},'Детализация'!$E:$E)` },
+      ];
+    }),
   });
 
   const monthTableStart = sourceTableStart + sources.length + 4;
-  const monthRows: (string | { formula: string })[][] = monthList.map((month, i) => {
-    const labelCell = `A${monthTableStart + 1 + i}`;
-    return [
-      monthLabel(month),
-      { formula: `COUNTIFS('Детализация'!$A:$A,$B${monthTableStart + 1 + i},'Детализация'!$C:$F,">="&DATE(VALUE(LEFT($A${monthTableStart + 1 + i},4)),VALUE(MID($A${monthTableStart + 1 + i},6,2)),1))` },
-      { formula: `SUMIFS('Детализация'!$E:$E,'Детализация'!$A:$A,$B${monthTableStart + 1 + i},'Детализация'!$C:$F,">="&DATE(VALUE(LEFT($A${monthTableStart + 1 + i},4)),VALUE(MID($A${monthTableStart + 1 + i},6,2)),1))` },
-    ];
-  });
-  summary.addTable({
-    name: 'MonthsSummaryTable',
-    ref: `A${monthTableStart}`,
-    headerRow: true,
-    totalsRow: true,
-    style: { theme: 'TableStyleMedium2', showRowStripes: true },
-    columns: [
-      { name: 'Месяц', filterButton: true, totalsRowLabel: 'Итого:', totalsRowFunction: 'none' },
-      { name: 'Кол-во бронирований', filterButton: true, totalsRowFunction: 'sum' },
-      { name: 'Всего ночей', filterButton: true, totalsRowFunction: 'sum' },
-    ],
-    rows: monthRows,
-  });
+  const hasMonths = monthList.length > 0 && rows.length > 0;
+  const lastDetailRow = 1 + rows.length;
+  const roomCol = (letter: string) => `'Детализация'!$${letter}$2:$${letter}$${lastDetailRow}`;
+
+  // Nights of a booking row inside a month [ms, me): MIN(end, me) - MAX(start, ms).
+  // ms lives in hidden column E, me (EDATE) in hidden column F of the summary sheet.
+  const nightsInMonthExpr = (ms: string, me: string) =>
+    `((${roomCol('D')}<=${me})*${roomCol('D')}+(${roomCol('D')}>${me})*${me}-(${roomCol('C')}>=${ms})*${roomCol('C')}-(${roomCol('C')}<${ms})*${ms})`;
+  const overlapExpr = (ms: string, me: string) => `(${roomCol('D')}>${ms})*(${roomCol('C')}<${me})`;
+
+  if (hasMonths) {
+    const monthRows: (string | number | Date | { formula: string })[][] = monthList.map((month, i) => {
+      const row = monthTableStart + 1 + i;
+      const ms = `$E${row}`;
+      const me = `$F${row}`;
+      return [
+        monthLabel(month),
+        { formula: `SUMPRODUCT(${overlapExpr(ms, me)})` },
+        { formula: `SUMPRODUCT(${overlapExpr(ms, me)}*${nightsInMonthExpr(ms, me)})` },
+      ];
+    });
+    summary.addTable({
+      name: 'MonthsSummaryTable',
+      ref: `A${monthTableStart}`,
+      headerRow: true,
+      totalsRow: true,
+      style: { theme: 'TableStyleMedium2', showRowStripes: true },
+      columns: [
+        { name: 'Месяц', filterButton: true, totalsRowLabel: 'Итого:', totalsRowFunction: 'none' },
+        { name: 'Кол-во бронирований', filterButton: true, totalsRowFunction: 'sum' },
+        { name: 'Всего ночей', filterButton: true, totalsRowFunction: 'sum' },
+      ],
+      rows: monthRows,
+    });
+
+    monthList.forEach((month, i) => {
+      const row = monthTableStart + 1 + i;
+      const [y, m] = month.split('-').map(Number);
+      const msCell = summary.getCell(`E${row}`);
+      msCell.value = new Date(y, m - 1, 1);
+      msCell.numFmt = 'yyyy-mm-dd';
+      summary.getCell(`F${row}`).value = { formula: `EDATE(E${row},1)` };
+
+      // Hidden matrix: one column per room, nights of that room in this month.
+      roomNames.forEach((name, roomIdx) => {
+        const colLetter = String.fromCharCode(71 + roomIdx);
+        const ms = `$E${row}`;
+        const me = `$F${row}`;
+        summary.getCell(`${colLetter}${row}`).value = {
+          formula: `SUMPRODUCT((${roomCol('A')}=${colLetter}$1)*${overlapExpr(ms, me)}*${nightsInMonthExpr(ms, me)})`,
+        };
+      });
+    });
+    roomNames.forEach((name, roomIdx) => {
+      const colLetter = String.fromCharCode(71 + roomIdx);
+      summary.getCell(`${colLetter}${monthTableStart}`).value = name;
+    });
+
+    summary.getColumn(5).hidden = true;
+    summary.getColumn(6).hidden = true;
+    roomNames.forEach((_, roomIdx) => {
+      summary.getColumn(7 + roomIdx).hidden = true;
+    });
+  }
 
   summary.getRow(roomTableStart).font = { bold: true };
   summary.getRow(sourceTableStart).font = { bold: true };
@@ -185,121 +211,81 @@ export async function buildReportWorkbook(
   });
 
   const buffer = await workbook.xlsx.writeBuffer();
-  const zip = await JSZip.loadAsync(buffer as ArrayBuffer);
-  await injectMonthFilterAndChart(zip, {
-    monthTableStart,
-    monthCount: monthList.length,
-    roomCount: roomNames.length,
-  });
-  return (await zip.generateAsync({ type: 'nodebuffer' })) as unknown as Buffer;
+  if (hasMonths) {
+    const zip = await JSZip.loadAsync(buffer as ArrayBuffer);
+    injectChart(zip, {
+      monthTableStart,
+      monthCount: monthList.length,
+      roomNames,
+    });
+    const out = await zip.generateAsync({ type: 'uint8array' });
+    return out;
+  }
+  return new Uint8Array(buffer as ArrayBuffer);
 }
 
-async function injectMonthFilterAndChart(
+// ExcelJS cannot create charts, so a native Excel chart is injected into the
+// xlsx package by hand: a drawing anchored on the summary sheet referencing a
+// stacked bar chart whose series read the hidden per-room matrix on «Сводка».
+async function injectChart(
   zip: JSZip,
-  ctx: { monthTableStart: number; monthCount: number; roomCount: number }
+  ctx: { monthTableStart: number; monthCount: number; roomNames: string[] }
 ) {
-  // The summary sheet is the second sheet (detail is first).
   const summaryPath = 'xl/worksheets/sheet2.xml';
-
-  // 1. Remove the "Итого" totals row from the months table by converting
-  //    the whole months table into a filterable range: ExcelJS tables cannot
-  //    carry a dynamic month filter, so the table stays; instead we add an
-  //    autofilter over the months table header for quick month filtering.
   const summaryXmlFile = zip.file(summaryPath);
   if (!summaryXmlFile) return;
   let summaryXml = await summaryXmlFile.async('string');
 
-  const lastMonthRow = ctx.monthTableStart + ctx.monthCount + 1;
-  const autofilterXml = `<autoFilter ref="A${ctx.monthTableStart}:C${ctx.monthTableStart + ctx.monthCount}"/>`;
-
-  // 2. Append a bar chart definition (chart1) driven by the months table,
-  //    plus a second series per-room breakdown, using cached values.
-  const chartXml = buildChartXml(ctx);
-  const relsXml = buildChartRelsXml();
-  const colorsXml = buildColorsStyleXml();
-
-  zip.file('xl/charts/chart1.xml', chartXml);
-  zip.file('xl/charts/_rels/chart1.xml.rels', relsXml);
-  zip.file('xl/charts/colors1.xml', colorsXml);
-  zip.file('xl/charts/style1.xml', minimalChartStyleXml());
-
-  summaryXml = addChartDrawingToSheet(summaryXml, ctx);
-  zip.file(summaryPath, summaryXml);
-
-  zip.file('xl/drawings/drawing1.xml', buildDrawingXml(ctx));
+  zip.file('xl/charts/chart1.xml', buildChartXml(ctx));
+  zip.file('xl/drawings/drawing1.xml', buildDrawingXml(ctx.monthCount));
   zip.file('xl/drawings/_rels/drawing1.xml.rels', buildDrawingRelsXml());
 
-  // worksheet rels: attach drawing
-  const sheetRelsPath = 'xl/worksheets/_rels/sheet2.xml.rels';
-  const existingRels = zip.file(sheetRelsPath);
-  const drawingRel = '<Relationship Id="rIdDrawing1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>';
-  if (existingRels) {
-    let rels = await existingRels.async('string');
-    rels = rels.replace('</Relationships>', `${drawingRel}</Relationships>`);
-    zip.file(sheetRelsPath, rels);
-  } else {
-    zip.file(
-      sheetRelsPath,
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRel}</Relationships>`
-    );
+  const drawingTag = '<drawing r:id="rIdDraw1"/>';
+  if (!summaryXml.includes('<drawing ')) {
+    const tablePartsIdx = summaryXml.indexOf('<tableParts');
+    if (tablePartsIdx !== -1) {
+      summaryXml = summaryXml.slice(0, tablePartsIdx) + drawingTag + summaryXml.slice(tablePartsIdx);
+    } else {
+      summaryXml = summaryXml.replace('</worksheet>', `${drawingTag}</worksheet>`);
+    }
+    zip.file(summaryPath, summaryXml);
   }
 
-  // register drawing in [Content_Types].xml
+  const sheetRelsPath = 'xl/worksheets/_rels/sheet2.xml.rels';
+  const drawingRel = '<Relationship Id="rIdDraw1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>';
+  const existingRels = zip.file(sheetRelsPath);
+  if (existingRels) {
+    const rels = await existingRels.async('string');
+    zip.file(sheetRelsPath, rels.replace('</Relationships>', `${drawingRel}</Relationships>`));
+  } else {
+    zip.file(sheetRelsPath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRel}</Relationships>`);
+  }
+
   const contentTypes = zip.file('[Content_Types].xml');
   if (contentTypes) {
     let ct = await contentTypes.async('string');
-    if (!ct.includes('drawing')) {
-      ct = ct.replace(
-        '<Default Extension="xml"',
-        '<Default Extension="xml"'
-      );
+    const overrides = [
+      '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>',
+      '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>',
+    ].filter((o) => !ct.includes(o));
+    if (overrides.length > 0) {
+      ct = ct.replace('</Types>', `${overrides.join('')}</Types>`);
+      zip.file('[Content_Types].xml', ct);
     }
-    const drawingOverride = '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>';
-    if (!ct.includes(drawingOverride)) {
-      ct = ct.replace('</Types>', `${drawingOverride}</Types>`);
-    }
-    const chartOverride = '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>';
-    if (!ct.includes(chartOverride)) {
-      ct = ct.replace('</Types>', `${chartOverride}</Types>`);
-    }
-    const colorsOverride = '<Override PartName="/xl/charts/colors1.xml" ContentType="application/vnd.ms-office.chartcolorstyle+xml"/>';
-    if (!ct.includes(colorsOverride)) {
-      ct = ct.replace('</Types>', `${colorsOverride}</Types>`);
-    }
-    const styleOverride = '<Override PartName="/xl/charts/style1.xml" ContentType="application/vnd.ms-office.chartstyle+xml"/>';
-    if (!ct.includes(styleOverride)) {
-      ct = ct.replace('</Types>', `${styleOverride}</Types>`);
-    }
-    zip.file('[Content_Types].xml', ct);
   }
-
-  void autofilterXml;
-  void lastMonthRow;
 }
 
-function addChartDrawingToSheet(summaryXml: string, ctx: { monthTableStart: number; monthCount: number }): string {
-  const drawingTag = '<drawing r:id="rIdDrawing1"/>';
-  if (summaryXml.includes('<drawing ')) return summaryXml;
-  // <drawing> must come after tables/data elements; ExcelJS sheets end with
-  // </sheetData>...<tableParts/>; insert before closing </worksheet>.
-  const chartAnchorRow = ctx.monthTableStart + ctx.monthCount + 4;
-  void chartAnchorRow;
-  return summaryXml.replace('</worksheet>', `${drawingTag}</worksheet>`);
-}
-
-function buildDrawingXml(ctx: { monthTableStart: number; monthCount: number; roomCount: number }): string {
-  // Anchor the chart to the right of the summary tables (column F onward).
-  const startRow = 1;
-  const endRow = Math.max(22, ctx.monthTableStart + ctx.monthCount + 4);
+function buildDrawingXml(monthCount: number): string {
+  const endRow = Math.max(22, monthCount + 6);
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
 <xdr:twoCellAnchor editAs="oneCell">
-<xdr:from><xdr:col>5</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${startRow - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
-<xdr:to><xdr:col>13</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${endRow - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+<xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+<xdr:to><xdr:col>12</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${endRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
 <xdr:graphicFrame macro="">
 <xdr:nvGraphicFramePr>
-<xdr:cNvPr id="2" name="Диаграмма по месяцам и квартирам"/>
+<xdr:cNvPr id="2" name="Ночей по месяцам и квартирам"/>
 <xdr:cNvGraphicFramePr/>
 </xdr:nvGraphicFramePr>
 <xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
@@ -321,43 +307,26 @@ function buildDrawingRelsXml(): string {
 </Relationships>`;
 }
 
-function buildChartRelsXml(): string {
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/colors" Target="colors1.xml"/>
-<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/style" Target="style1.xml"/>
-</Relationships>`;
-}
-
-function buildColorsStyleXml(): string {
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<cs:colorStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartColorStyle" meth="cycle">
-<cs:a:a xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>
-</cs:colorStyle>`;
-}
-
-function minimalChartStyleXml(): string {
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle"/>`;
-}
-
-function buildChartXml(ctx: { monthTableStart: number; monthCount: number; roomCount: number }): string {
+function buildChartXml(ctx: { monthTableStart: number; monthCount: number; roomNames: string[] }): string {
   const mStart = ctx.monthTableStart + 1;
   const mEnd = ctx.monthTableStart + ctx.monthCount;
   const catRef = `'${SUMMARY_SHEET}'!$A$${mStart}:$A$${mEnd}`;
+  const colors = ['4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '264478', '9E480E'];
 
-  const series: string[] = [];
-  // One series per room: nights of that room per month, pulled live from the
-  // detail sheet with SUMIFS, so the chart updates when detail data changes.
-  for (let i = 0; i < ctx.roomCount; i += 1) {
-    const roomRow = 2 + i;
-    const valRef = `'${SUMMARY_SHEET}'!$C$${roomRow}`;
-    const txRef = `'${SUMMARY_SHEET}'!$A$${roomRow}`;
-    series.push(buildSeries(i, txRef, catRef, valRef));
-  }
-  if (series.length === 0) {
-    series.push(buildSeries(0, `'${SUMMARY_SHEET}'!$C$${mStart}`, catRef, `'${SUMMARY_SHEET}'!$C$${mStart}`));
-  }
+  const series = ctx.roomNames
+    .map((_, i) => {
+      const colLetter = String.fromCharCode(71 + i);
+      const color = colors[i % colors.length];
+      return `<c:ser>
+<c:idx val="${i}"/>
+<c:order val="${i}"/>
+<c:tx><c:strRef><c:f>${escapeXml(`'${SUMMARY_SHEET}'!$${colLetter}$${ctx.monthTableStart}`)}</c:f></c:strRef></c:tx>
+<c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr>
+<c:cat><c:strRef><c:f>${escapeXml(catRef)}</c:f></c:strRef></c:cat>
+<c:val><c:numRef><c:f>${escapeXml(`'${SUMMARY_SHEET}'!$${colLetter}$${mStart}:$${colLetter}$${mEnd}`)}</c:f></c:numRef></c:val>
+</c:ser>`;
+    })
+    .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -370,8 +339,9 @@ function buildChartXml(ctx: { monthTableStart: number; monthCount: number; roomC
 <c:barDir val="col"/>
 <c:grouping val="stacked"/>
 <c:varyColors val="0"/>
-${series.join('\n')}
+${series}
 <c:gapWidth val="60"/>
+<c:overlap val="100"/>
 <c:axId val="111111111"/>
 <c:axId val="222222222"/>
 </c:barChart>
@@ -396,17 +366,4 @@ ${series.join('\n')}
 <c:dispBlanksAs val="gap"/>
 </c:chart>
 </c:chartSpace>`;
-}
-
-function buildSeries(index: number, txRef: string, catRef: string, valRef: string): string {
-  const colors = ['4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '264478', '9E480E'];
-  const color = colors[index % colors.length];
-  return `<c:ser>
-<c:idx val="${index}"/>
-<c:order val="${index}"/>
-<c:tx><c:strRef><c:f>${escapeXml(txRef)}</c:f></c:strRef></c:tx>
-<c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr>
-<c:cat><c:strRef><c:f>${escapeXml(catRef)}</c:f></c:strRef></c:cat>
-<c:val><c:numRef><c:f>${escapeXml(valRef)}</c:f></c:numRef></c:val>
-</c:ser>`;
 }

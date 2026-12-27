@@ -16,8 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '@supabase/supabase-js';
-import ExcelJS from 'exceljs';
 import { readImageAsDataUrl } from './headerImage';
+import { buildReportWorkbook, type ReportRow } from './reportExport';
 import './styles.css';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -683,118 +683,27 @@ export default function App() {
     setModal('report');
   }
 
-  const reportDetailHeaders = ['Квартира', 'Гость', 'Заезд', 'Выезд', 'Ночей', 'Источник', 'Примечание'];
-
   async function downloadReportExcel() {
-    const rows = filteredReport;
     try {
-      const workbook = new ExcelJS.Workbook();
-
-      const detail = workbook.addWorksheet('Детализация');
-      detail.addTable({
-        name: 'BookingsTable',
-        ref: 'A1',
-        headerRow: true,
-        totalsRow: true,
-        style: { theme: 'TableStyleMedium2', showRowStripes: true },
-        columns: [
-          { name: reportDetailHeaders[0], filterButton: true, totalsRowLabel: 'Итого:', totalsRowFunction: 'none' },
-          { name: reportDetailHeaders[1], filterButton: true, totalsRowFunction: 'none' },
-          { name: reportDetailHeaders[2], filterButton: true, totalsRowFunction: 'none' },
-          { name: reportDetailHeaders[3], filterButton: true, totalsRowFunction: 'none' },
-          { name: reportDetailHeaders[4], filterButton: true, totalsRowFunction: 'sum' },
-          { name: reportDetailHeaders[5], filterButton: true, totalsRowFunction: 'none' },
-          { name: reportDetailHeaders[6], filterButton: true, totalsRowFunction: 'none' },
-        ],
-        rows: rows.map((r) => [
-          r.room,
-          r.guest,
-          new Date(`${r.start}T00:00:00`),
-          new Date(`${r.end}T00:00:00`),
-          r.nights,
-          r.source,
-          r.note || '',
-        ]),
-      });
-      detail.getColumn(3).numFmt = 'yyyy-mm-dd';
-      detail.getColumn(4).numFmt = 'yyyy-mm-dd';
-      detail.getColumn(5).alignment = { horizontal: 'right' };
-      detail.getRow(1).font = { bold: true };
-      {
-        const colLens: number[][] = [
-          rows.map((r) => r.room.length),
-          rows.map((r) => r.guest.length),
-          rows.map(() => 10),
-          rows.map(() => 10),
-          rows.map((r) => String(r.nights).length),
-          rows.map((r) => r.source.length),
-          rows.map((r) => (r.note || '').length),
-        ];
-        detail.columns.forEach((col, i) => {
-          const maxLen = Math.max(reportDetailHeaders[i].length, ...(colLens[i] ?? [0]), 6);
-          col.width = Math.min(maxLen + 4, 60);
-        });
-      }
-
-      const summary = workbook.addWorksheet('Сводка');
-      const roomNames = data.rooms.map((room) => room.name);
-      const sources = ['ручная', 'iCal'];
-
-      const roomTableStart = 1;
-      summary.addTable({
-        name: 'RoomsSummaryTable',
-        ref: `A${roomTableStart}`,
-        headerRow: true,
-        totalsRow: true,
-        style: { theme: 'TableStyleMedium2', showRowStripes: true },
-        columns: [
-          { name: 'Квартира', totalsRowLabel: 'Итого:', totalsRowFunction: 'none' },
-          { name: 'Кол-во бронирований', totalsRowFunction: 'sum' },
-          { name: 'Всего ночей', totalsRowFunction: 'sum' },
-        ],
-        rows: roomNames.map((name, i) => [
-          name,
-          { formula: `COUNTIF('Детализация'!$A:$A,A${roomTableStart + 1 + i})` },
-          { formula: `SUMIF('Детализация'!$A:$A,A${roomTableStart + 1 + i},'Детализация'!$E:$E)` },
-        ]),
-      });
-
-      const sourceTableStart = roomTableStart + roomNames.length + 4;
-      summary.addTable({
-        name: 'SourcesSummaryTable',
-        ref: `A${sourceTableStart}`,
-        headerRow: true,
-        totalsRow: true,
-        style: { theme: 'TableStyleMedium2', showRowStripes: true },
-        columns: [
-          { name: 'Источник', totalsRowLabel: 'Итого:', totalsRowFunction: 'none' },
-          { name: 'Кол-во бронирований', totalsRowFunction: 'sum' },
-          { name: 'Всего ночей', totalsRowFunction: 'sum' },
-        ],
-        rows: sources.map((source, i) => [
-          source,
-          { formula: `COUNTIF('Детализация'!$F:$F,A${sourceTableStart + 1 + i})` },
-          { formula: `SUMIF('Детализация'!$F:$F,A${sourceTableStart + 1 + i},'Детализация'!$E:$E)` },
-        ]),
-      });
-
-      summary.getRow(roomTableStart).font = { bold: true };
-      summary.getRow(sourceTableStart).font = { bold: true };
-      summary.getColumn(2).alignment = { horizontal: 'right' };
-      summary.getColumn(3).alignment = { horizontal: 'right' };
-      summary.columns.forEach((col, i) => {
-        col.width = [Math.max('Квартира'.length, 'Источник'.length, 14), 'Кол-во бронирований'.length + 4, 'Всего ночей'.length + 4][i] ?? 14;
-      });
-
-      const buffer = await workbook.xlsx.writeBuffer();
-      const blob = new Blob([buffer as ArrayBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const rows: ReportRow[] = filteredReport.map((r) => ({
+        room: r.room,
+        guest: r.guest,
+        start: r.start,
+        end: r.end,
+        nights: r.nights,
+        source: r.source,
+        note: r.note,
+      }));
+      const months = reportMonth === 'all' ? reportMonths : [reportMonth];
+      const bytes = await buildReportWorkbook(rows, data.rooms, months);
+      const blob = new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.download = `report-${formatDate(new Date())}.xlsx`;
       link.click();
       URL.revokeObjectURL(url);
-      setMessage('Отчёт сохранён в Excel: листы «Детализация» и «Сводка» с фильтрами и итогами.');
+      setMessage('Отчёт сохранён в Excel: листы «Детализация» и «Сводка» с фильтрами, итогами и диаграммой.');
     } catch {
       setMessage('Не удалось создать файл отчёта.');
     }
